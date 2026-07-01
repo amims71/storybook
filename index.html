@@ -548,11 +548,18 @@ async function drawLeaf(lf) {
   if (lf.drawn || lf.drawing) return;
   lf.drawing = true;
   try {
+    // Back cover is a plain hard board (the .--hard brown background), no artwork.
+    if (lf.region === "back") {
+      if (lf.shimmer) lf.shimmer.remove();
+      lf.drawn = true;
+      return;
+    }
+
     const full = await getFullPage(lf.pdfPage);
     let sx, sy, sw, sh;
     if (lf.region === "left")  { sx = 0;              sy = 0; sw = full.width / 2; sh = full.height; }
     else if (lf.region === "right") { sx = full.width / 2; sy = 0; sw = full.width / 2; sh = full.height; }
-    else { // cover / back → crop to artwork
+    else { // front cover → crop to the artwork so it reads as a portrait cover
       const box = detectCoverCrop(full);
       sx = box.x; sy = box.y; sw = box.w; sh = box.h;
     }
