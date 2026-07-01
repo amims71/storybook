@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Storybook Viewer</title>
+
+<!-- Libraries from CDN (classic UMD scripts so they work from file://) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
+
+<style>
+  :root {
+    --bg: #26292e;
+    --bar: rgba(20, 22, 26, 0.72);
+    --leaf: #fdfcf7;
+    --ink: #2b2b2b;
+    --accent: #3b6cf6;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: #e9eaec;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+  }
+
+  /* ---------- Top bar ---------- */
+  #topbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 18px;
+    background: var(--bar);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    z-index: 30;
+  }
+  #title {
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #f2f3f5;
+  }
+  #pageInfo {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    color: #d7d9dd;
+  }
+  .navbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px; height: 30px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #d7d9dd;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    transition: background .15s, color .15s;
+  }
+  .navbtn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .navbtn:disabled { opacity: 0.3; cursor: default; background: transparent; }
+
+  #openBtn {
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 20px;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+  }
+  #openBtn:hover { background: #2f5be0; }
+
+  /* ---------- Stage ---------- */
+  #stage {
+    position: absolute;
+    inset: 56px 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+  }
+
+  #book {
+    /* StPageFlip stretches inside this; keep it visually centered */
+    filter: drop-shadow(0 22px 45px rgba(0,0,0,0.55));
+  }
+
+  /* Each leaf */
+  .page {
+    background: var(--leaf);
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .page .leaf-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .page.--hard { background: #6b4a2f; }
+
+  /* per-leaf loading shimmer */
+  .page .shimmer {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, #f3f1ea 30%, #e8e5db 50%, #f3f1ea 70%);
+    background-size: 200% 100%;
+    animation: shimmer 1.1s linear infinite;
+  }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* ---------- Side flip arrows ---------- */
+  .sidearrow {
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 46px; height: 46px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(20,22,26,0.55);
+    color: #fff;
+    font-size: 22px;
+    cursor: pointer;
+    z-index: 25;
+    display: none;               /* shown once a book is open */
+    align-items: center;
+    justify-content: center;
+    transition: background .15s;
+  }
+  .sidearrow:hover { background: rgba(20,22,26,0.85); }
+  #prevArrow { left: 18px; }
+  #nextArrow { right: 18px; }
+  .sidearrow:disabled { opacity: 0.25; cursor: default; }
+
+  /* ---------- Landing / dropzone ---------- */
+  #landing {
+    position: absolute;
+    inset: 56px 0 0 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    text-align: center;
+    padding: 24px;
+  }
+  #dropzone {
+    width: min(560px, 90vw);
+    padding: 54px 32px;
+    border: 2px dashed rgba(255,255,255,0.25);
+    border-radius: 18px;
+    background: rgba(255,255,255,0.03);
+    transition: border-color .15s, background .15s;
+    cursor: pointer;
+  }
+  #dropzone.drag { border-color: var(--accent); background: rgba(59,108,246,0.10); }
+  #dropzone h1 { margin: 0 0 8px; font-size: 22px; font-weight: 700; }
+  #dropzone p { margin: 4px 0; color: #a9adb4; font-size: 14px; }
+  .bigicon { font-size: 46px; margin-bottom: 6px; }
+
+  /* ---------- Global loading overlay ---------- */
+  #loader {
+    position: absolute;
+    inset: 56px 0 0 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background: rgba(20,22,26,0.4);
+    z-index: 20;
+  }
+  #loader .spinner {
+    width: 42px; height: 42px;
+    border: 4px solid rgba(255,255,255,0.18);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loaderText { font-size: 14px; color: #cfd2d7; }
+
+  .hidden { display: none !important; }
+
+  #hint {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: #8b8f96;
+    z-index: 25;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+  <div id="topbar">
+    <div id="title">Storybook Viewer</div>
+    <div id="pageInfo" class="hidden">
+      <button class="navbtn" id="prevBtn" title="Previous">‹</button>
+      <span id="pageLabel">Cover</span>
+      <button class="navbtn" id="nextBtn" title="Next">›</button>
+    </div>
+    <button id="openBtn">Open PDF</button>
+    <input id="fileInput" type="file" accept="application/pdf,.pdf" class="hidden" />
+  </div>
+
+  <div id="landing">
+    <div id="dropzone">
+      <div class="bigicon">📖</div>
+      <h1>Open a storybook PDF</h1>
+      <p>Click here or drag &amp; drop your PDF file</p>
+      <p style="opacity:.7">Everything runs locally in your browser — nothing is uploaded.</p>
+    </div>
+  </div>
+
+  <div id="loader">
+    <div class="spinner"></div>
+    <div id="loaderText">Loading…</div>
+  </div>
+
+  <div id="stage" class="hidden">
+    <div id="book"></div>
+  </div>
+
+  <button class="sidearrow" id="prevArrow" title="Previous page">‹</button>
+  <button class="sidearrow" id="nextArrow" title="Next page">›</button>
+
+  <div id="hint" class="hidden">Drag a corner, click the sides, or use ← → keys to turn pages</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   Storybook flipbook viewer
+   - PDF.js renders each PDF page to a canvas.
+   - Page 1 is the book cover (auto-cropped to its artwork).
+   - Pages 2..N are story spreads: left half = illustration leaf,
+     right half = text leaf. Split into two turnable leaves each.
+   - StPageFlip pairs (leaf1,leaf2),(leaf3,leaf4)... so every
+     illustration sits beside its own text, just like Gemini.
+   ============================================================ */
+
+const PageFlipCtor = (window.St && window.St.PageFlip) || window.PageFlip;
+
+// Render each PDF page so the full (landscape) page is this many CSS-ish px wide.
+// A leaf shows half of it, upscaled by devicePixelRatio for crispness.
+const FULL_PAGE_RENDER_WIDTH = 1700;
+const MAX_CACHED_PAGES = 6;
+
+let pdfDoc = null;
+let numPages = 0;
+let pageFlip = null;
+let leaves = [];                       // [{type, pdfPage, region, el, canvas, drawn, drawing}]
+let bookName = "Storybook";
+let bookAspect = 0.65;                  // one leaf's width/height, set from the PDF
+
+const fullPageCache = new Map();       // pdfPageNum -> { canvas, order }
+const fullPageInFlight = new Map();    // pdfPageNum -> Promise<canvas>
+let cacheOrder = 0;
+
+/* ---------- PDF worker (file://-safe via same-origin blob) ---------- */
+async function setupWorker() {
+  const url = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  try {
+    const res = await fetch(url, { mode: "cors" });
+    const code = await res.text();
+    const blob = new Blob([code], { type: "application/javascript" });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+  } catch (err) {
+    // Fallback: let PDF.js try the CDN url directly / fake worker on main thread.
+    console.warn("Worker blob unavailable, falling back to direct workerSrc.", err);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = url;
+  }
+}
+
+/* ---------- DOM refs ---------- */
+const el = (id) => document.getElementById(id);
+const stageEl   = el("stage");
+const bookEl    = el("book");
+const landingEl = el("landing");
+const loaderEl  = el("loader");
+const loaderTxt = el("loaderText");
+const titleEl   = el("title");
+const pageInfoEl = el("pageInfo");
+const pageLabelEl = el("pageLabel");
+const hintEl = el("hint");
+
+/* ---------- File input / drag & drop ---------- */
+el("openBtn").addEventListener("click", () => el("fileInput").click());
+el("dropzone").addEventListener("click", () => el("fileInput").click());
+el("fileInput").addEventListener("change", (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) loadFile(f);
+});
+
+const dz = el("dropzone");
+["dragenter", "dragover"].forEach((ev) =>
+  window.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("drag"); })
+);
+["dragleave", "drop"].forEach((ev) =>
+  window.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "dragleave" && e.relatedTarget) return; dz.classList.remove("drag"); })
+);
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dz.classList.remove("drag");
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && /pdf$/i.test(f.name)) loadFile(f);
+});
+
+function loadFile(file) {
+  bookName = file.name.replace(/\.pdf$/i, "");
+  const reader = new FileReader();
+  reader.onload = () => openPdf(new Uint8Array(reader.result));
+  reader.onerror = () => showError("Could not read the file.");
+  reader.readAsArrayBuffer(file);
+}
+
+function showLoader(msg) { loaderTxt.textContent = msg || "Loading…"; loaderEl.style.display = "flex"; }
+function hideLoader() { loaderEl.style.display = "none"; }
+function showError(msg) { hideLoader(); alert(msg); }
+
+/* ---------- Open & build the book ---------- */
+async function openPdf(data) {
+  try {
+    landingEl.classList.add("hidden");
+    showLoader("Opening PDF…");
+
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) await setupWorker();
+
+    // Tear down any previous book.
+    if (pageFlip) { try { pageFlip.destroy(); } catch (_) {} pageFlip = null; }
+    bookEl.innerHTML = "";
+    fullPageCache.clear();
+    fullPageInFlight.clear();
+
+    pdfDoc = await pdfjsLib.getDocument({ data }).promise;
+    numPages = pdfDoc.numPages;
+
+    titleEl.textContent = bookName;
+    document.title = bookName;
+
+    buildLeaves();
+    createLeafElements();
+
+    // Measure a leaf's aspect ratio from the first story page to size the book.
+    const probe = await getFullPage(numPages > 1 ? 2 : 1);
+    const leafAspect = (probe.width / 2) / probe.height;   // width/height of one leaf
+
+    // Stage must be visible (not display:none) before StPageFlip measures it.
+    stageEl.classList.remove("hidden");
+    pageInfoEl.classList.remove("hidden");
+
+    initFlip(leafAspect);
+
+    hintEl.classList.remove("hidden");
+    updateChrome();
+    hideLoader();
+
+    // Render the pages currently in view (+neighbours).
+    await ensureVisibleRendered();
+  } catch (err) {
+    console.error(err);
+    showError("Failed to open this PDF.\n\n" + (err && err.message ? err.message : err));
+    landingEl.classList.remove("hidden");
+  }
+}
+
+// Leaf layout: cover, then (img,text) per story page, then back cover.
+function buildLeaves() {
+  leaves = [];
+  leaves.push({ type: "cover", pdfPage: 1, region: "cover" });
+  for (let p = 2; p <= numPages; p++) {
+    leaves.push({ type: "img",  pdfPage: p, region: "left"  });
+    leaves.push({ type: "text", pdfPage: p, region: "right" });
+  }
+  // Keep an even leaf count so the last page closes cleanly as a back cover.
+  if (leaves.length % 2 === 1) leaves.push({ type: "back", pdfPage: numPages, region: "back" });
+}
+
+function createLeafElements() {
+  for (const lf of leaves) {
+    const div = document.createElement("div");
+    div.className = "page";
+    if (lf.type === "cover" || lf.type === "back") {
+      div.classList.add("--hard");
+      div.setAttribute("data-density", "hard");
+    }
+    div.style.position = "relative";
+
+    const shimmer = document.createElement("div");
+    shimmer.className = "shimmer";
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "leaf-canvas";
+    canvas.style.visibility = "hidden";
+
+    div.appendChild(shimmer);
+    div.appendChild(canvas);
+    bookEl.appendChild(div);
+
+    lf.el = div;
+    lf.canvas = canvas;
+    lf.shimmer = shimmer;
+    lf.drawn = false;
+    lf.drawing = false;
+  }
+}
+
+// Fit one leaf so the open book (2 leaves wide) sits inside the stage.
+function computeLeafSize(leafAspect) {
+  const pad = 56;
+  const availW = Math.max(240, (stageEl.clientWidth || window.innerWidth) - pad);
+  const availH = Math.max(240, (stageEl.clientHeight || (window.innerHeight - 56)) - pad);
+  let h = availH;
+  let w = h * leafAspect;
+  if (w * 2 > availW) { w = availW / 2; h = w / leafAspect; }
+  return { w: Math.max(140, Math.round(w)), h: Math.max(180, Math.round(h)) };
+}
+
+function initFlip(leafAspect) {
+  bookAspect = leafAspect;
+  const { w, h } = computeLeafSize(leafAspect);
+
+  pageFlip = new PageFlipCtor(bookEl, {
+    width: w,
+    height: h,
+    size: "fixed",
+    drawShadow: true,
+    maxShadowOpacity: 0.5,
+    showCover: true,
+    usePortrait: true,
+    mobileScrollSupport: false,
+    flippingTime: 700,
+    swipeDistance: 20,
+  });
+
+  pageFlip.loadFromHTML(bookEl.querySelectorAll(".page"));
+
+  pageFlip.on("flip", () => { updateChrome(); ensureVisibleRendered(); });
+  pageFlip.on("changeState", () => ensureVisibleRendered());
+}
+
+/* ---------- Rendering ---------- */
+async function getFullPage(pdfPageNum) {
+  const cached = fullPageCache.get(pdfPageNum);
+  if (cached) { cached.order = ++cacheOrder; return cached.canvas; }
+  if (fullPageInFlight.has(pdfPageNum)) return fullPageInFlight.get(pdfPageNum);
+
+  const promise = (async () => {
+    const page = await pdfDoc.getPage(pdfPageNum);
+    const base = page.getViewport({ scale: 1 });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = (FULL_PAGE_RENDER_WIDTH * dpr) / base.width;
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    fullPageCache.set(pdfPageNum, { canvas, order: ++cacheOrder });
+    evictCache();
+    fullPageInFlight.delete(pdfPageNum);
+    return canvas;
+  })();
+
+  fullPageInFlight.set(pdfPageNum, promise);
+  return promise;
+}
+
+function evictCache() {
+  while (fullPageCache.size > MAX_CACHED_PAGES) {
+    let oldestKey = null, oldest = Infinity;
+    for (const [k, v] of fullPageCache) if (v.order < oldest) { oldest = v.order; oldestKey = k; }
+    if (oldestKey === null) break;
+    fullPageCache.delete(oldestKey);
+  }
+}
+
+// Detect the bounding box of the (non-white) cover artwork on the cover page.
+function detectCoverCrop(fullCanvas) {
+  const SAMPLE_W = 220;
+  const ratio = SAMPLE_W / fullCanvas.width;
+  const sw = SAMPLE_W, sh = Math.max(1, Math.round(fullCanvas.height * ratio));
+  const tmp = document.createElement("canvas");
+  tmp.width = sw; tmp.height = sh;
+  const tctx = tmp.getContext("2d", { alpha: false });
+  tctx.drawImage(fullCanvas, 0, 0, sw, sh);
+  let data;
+  try { data = tctx.getImageData(0, 0, sw, sh).data; }
+  catch (_) { return { x: 0, y: 0, w: fullCanvas.width, h: fullCanvas.height }; }
+
+  let minX = sw, minY = sh, maxX = -1, maxY = -1;
+  const WHITE = 244;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const i = (y * sw + x) * 4;
+      if (data[i] < WHITE || data[i + 1] < WHITE || data[i + 2] < WHITE) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return { x: 0, y: 0, w: fullCanvas.width, h: fullCanvas.height };
+
+  // small padding, then scale back to full resolution
+  const pad = 2;
+  minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+  maxX = Math.min(sw - 1, maxX + pad); maxY = Math.min(sh - 1, maxY + pad);
+  return {
+    x: Math.round(minX / ratio),
+    y: Math.round(minY / ratio),
+    w: Math.round((maxX - minX + 1) / ratio),
+    h: Math.round((maxY - minY + 1) / ratio),
+  };
+}
+
+async function drawLeaf(lf) {
+  if (lf.drawn || lf.drawing) return;
+  lf.drawing = true;
+  try {
+    const full = await getFullPage(lf.pdfPage);
+    let sx, sy, sw, sh;
+    if (lf.region === "left")  { sx = 0;              sy = 0; sw = full.width / 2; sh = full.height; }
+    else if (lf.region === "right") { sx = full.width / 2; sy = 0; sw = full.width / 2; sh = full.height; }
+    else { // cover / back → crop to artwork
+      const box = detectCoverCrop(full);
+      sx = box.x; sy = box.y; sw = box.w; sh = box.h;
+    }
+
+    const canvas = lf.canvas;
+    canvas.width = Math.round(sw);
+    canvas.height = Math.round(sh);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.drawImage(full, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+    canvas.style.visibility = "visible";
+    if (lf.shimmer) lf.shimmer.remove();
+    lf.drawn = true;
+  } catch (err) {
+    console.error("Leaf render failed", lf, err);
+  } finally {
+    lf.drawing = false;
+  }
+}
+
+// Render the current spread plus a couple of leaves on each side.
+async function ensureVisibleRendered() {
+  if (!pageFlip) return;
+  const idx = pageFlip.getCurrentPageIndex() || 0;
+  const from = Math.max(0, idx - 2);
+  const to = Math.min(leaves.length - 1, idx + 3);
+  const jobs = [];
+  for (let i = from; i <= to; i++) jobs.push(drawLeaf(leaves[i]));
+  await Promise.all(jobs);
+}
+
+/* ---------- Chrome (labels, arrows) ---------- */
+function updateChrome() {
+  if (!pageFlip) return;
+  const idx = pageFlip.getCurrentPageIndex() || 0;
+  const lf = leaves[Math.min(idx, leaves.length - 1)];
+  let label = "Cover";
+  if (lf) {
+    if (lf.type === "cover") label = "Cover";
+    else if (lf.type === "back") label = "The End";
+    else label = "Page " + lf.pdfPage + " / " + numPages;
+  }
+  pageLabelEl.textContent = label;
+
+  const atStart = idx <= 0;
+  const atEnd = idx >= leaves.length - 1;
+  el("prevBtn").disabled = atStart;
+  el("nextBtn").disabled = atEnd;
+  el("prevArrow").disabled = atStart;
+  el("nextArrow").disabled = atEnd;
+  el("prevArrow").style.display = "flex";
+  el("nextArrow").style.display = "flex";
+}
+
+/* ---------- Navigation ---------- */
+function flipNext() { if (pageFlip) pageFlip.flipNext(); }
+function flipPrev() { if (pageFlip) pageFlip.flipPrev(); }
+
+el("nextBtn").addEventListener("click", flipNext);
+el("prevBtn").addEventListener("click", flipPrev);
+el("nextArrow").addEventListener("click", flipNext);
+el("prevArrow").addEventListener("click", flipPrev);
+
+window.addEventListener("keydown", (e) => {
+  if (!pageFlip) return;
+  if (e.key === "ArrowRight" || e.key === "PageDown") { flipNext(); e.preventDefault(); }
+  else if (e.key === "ArrowLeft" || e.key === "PageUp") { flipPrev(); e.preventDefault(); }
+});
+
+/* ---------- Resize: rebuild the book at the new size, keep place ---------- */
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  if (!pageFlip || !pdfDoc) return;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(rebuildFlip, 180);
+});
+
+function rebuildFlip() {
+  const idx = pageFlip.getCurrentPageIndex() || 0;
+  try { pageFlip.destroy(); } catch (_) {}
+  bookEl.innerHTML = "";
+  createLeafElements();          // reassigns lf.el/canvas, resets drawn flags
+  initFlip(bookAspect);
+  try { pageFlip.turnToPage(Math.min(idx, leaves.length - 1)); } catch (_) {}
+  updateChrome();
+  ensureVisibleRendered();
+}
+
+// Kick off worker setup early so opening is snappy.
+setupWorker();
+</script>
+</body>
+</html>

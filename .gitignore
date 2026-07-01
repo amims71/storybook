@@ -1,0 +1,7 @@
+# PDFs are chosen at runtime by the viewer — never commit them (they can be huge)
+*.pdf
+
+# OS / editor cruft
+.DS_Store
+.idea/
+*.log
